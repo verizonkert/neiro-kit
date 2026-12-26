@@ -41,7 +41,7 @@ jobs:
             -PVERSION_NAME="$VERSION" \
             :source-api:publishReleasePublicationToLocalRepoRepository \
             :core:common:publishReleasePublicationToLocalRepoRepository \
-            :mihon-kit:publishReleasePublicationToLocalRepoRepository
+            :neiro-kit:publishReleasePublicationToLocalRepoRepository
 
       - name: Deploy to mvn-repo branch
         uses: peaceiris/actions-gh-pages@v4
@@ -57,8 +57,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         with:
           name: Release ${{ github.ref_name }}
-          body_path: RELEASE_NOTES_v1.1.0.md
-          generate_release_notes: false
+          generate_release_notes: true
           draft: false
           prerelease: false
         env:
