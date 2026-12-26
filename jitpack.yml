@@ -1,0 +1,4 @@
+jdk:
+  - openjdk21
+install:
+  - ./gradlew --no-configuration-cache :source-api:publishToMavenLocal :core:common:publishToMavenLocal :mihon-kit:publishToMavenLocal
