@@ -73,6 +73,11 @@ data class AvailableExtension(
     val nsfw: Int = 0,
     val sources: List<AvailableExtensionSource> = emptyList(),
     val repoBaseUrl: String = "",
+    val sha256: String? = null,
+    val minAppVersion: String? = null,
+    val maxAppVersion: String? = null,
+    val extensionLib: Double? = null,
+    val breakingChangeVersion: Long? = null,
 ) {
     /** True if this extension contains NSFW / 18+ content. */
     val isNsfw: Boolean get() = nsfw == 1
@@ -119,8 +124,77 @@ data class AvailableExtensionSource(
  *
  * @property installed Currently loaded extension metadata.
  * @property available Newer version entry from an extension repository.
+ * @property repoUrl Base URL of the repository providing [available].
+ * @property oldVersion Version string of the installed extension.
+ * @property newVersion Version string of the available update.
+ * @property isRebuild True if `versionCode` matches but SHA-256 hash differs.
+ * @property isBreakingChange True if [AvailableExtension.breakingChangeVersion] is crossed or major semver increased.
  */
 data class ExtensionUpdate(
     val installed: LoadedExtension,
     val available: AvailableExtension,
+    val repoUrl: String = available.repoBaseUrl,
+    val oldVersion: String = installed.versionName,
+    val newVersion: String = available.version,
+    val isRebuild: Boolean = false,
+    val isBreakingChange: Boolean = isBreakingUpdate(installed, available),
 )
+
+/**
+ * Pre-download HTTP `HEAD` metadata for an extension bundle.
+ */
+data class RemoteBundleMetadata(
+    val contentLength: Long? = null,
+    val lastModified: String? = null,
+    val etag: String? = null,
+    val headSupported: Boolean = true,
+)
+
+/**
+ * Partial-failure-safe result for batch extension downloads or updates.
+ */
+sealed interface ExtensionBatchResult<out T> {
+    val packageName: String
+
+    data class Success<T>(
+        override val packageName: String,
+        val value: T,
+    ) : ExtensionBatchResult<T>
+
+    data class Failure(
+        override val packageName: String,
+        val error: Throwable,
+    ) : ExtensionBatchResult<Nothing>
+}
+
+/**
+ * Result of a manual or reversible rollback operation.
+ */
+data class RollbackResult(
+    val packageName: String,
+    val restoredFile: java.io.File,
+    val restoredVersionCode: Long?,
+    val loadedExtension: LoadedExtension?,
+)
+
+internal fun isBreakingUpdate(installed: LoadedExtension, available: AvailableExtension): Boolean {
+    val breakingCode = available.breakingChangeVersion
+    if (breakingCode != null && available.code >= breakingCode && installed.versionCode < breakingCode) {
+        return true
+    }
+    val oldMajor = installed.versionName.substringBefore('.').toIntOrNull() ?: return false
+    val newMajor = available.version.substringBefore('.').toIntOrNull() ?: return false
+    return newMajor > oldMajor
+}
+
+internal fun compareSemver(a: String, b: String): Int {
+    val partsA = a.trim().removePrefix("v").split('.', '-', '+').map { it.toIntOrNull() ?: 0 }
+    val partsB = b.trim().removePrefix("v").split('.', '-', '+').map { it.toIntOrNull() ?: 0 }
+    val max = maxOf(partsA.size, partsB.size)
+    for (i in 0 until max) {
+        val va = partsA.getOrElse(i) { 0 }
+        val vb = partsB.getOrElse(i) { 0 }
+        if (va != vb) return va.compareTo(vb)
+    }
+    return 0
+}

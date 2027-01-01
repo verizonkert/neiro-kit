@@ -10,6 +10,9 @@ import eu.kanade.tachiyomi.source.model.SChapter
 import eu.kanade.tachiyomi.source.model.SManga
 import eu.kanade.tachiyomi.source.model.SMangaUpdate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import neiro.kit.loader.createExtensionClassLoader
 import neiro.kit.model.LoadedExtension
@@ -37,6 +40,10 @@ object NeiroKit {
 
     private val sourceRegistry = ConcurrentHashMap<Long, Source>()
     private val extensionRegistry = ConcurrentHashMap<String, LoadedExtension>()
+    private val _updateCount = MutableStateFlow(0)
+
+    /** Reactive badge count of available extension updates from the latest [checkForExtensionUpdates] call. */
+    val updateCount: StateFlow<Int> = _updateCount.asStateFlow()
 
     private var isInitialized = false
 
@@ -335,23 +342,72 @@ object NeiroKit {
     }
 
     /**
-     * Compares currently loaded extensions against [available] repository entries and returns
-     * any extensions that have a newer `versionCode`.
+     * Compares [installed] extensions against [available] repository entries, filtering by
+     * optional [appVersion] / [maxExtensionLib] compatibility and detecting both higher `versionCode`
+     * updates and same-version SHA-256 rebuilds ([installedSha256]).
      */
     fun checkForExtensionUpdates(
         available: List<neiro.kit.model.AvailableExtension>,
+        installed: List<LoadedExtension> = extensionRegistry.values.toList(),
+        appVersion: String? = null,
+        maxExtensionLib: Double? = null,
+        installedSha256: Map<String, String> = emptyMap(),
     ): List<neiro.kit.model.ExtensionUpdate> {
-        val byPkg = available.groupBy { it.pkg }
+        val compatible = available.filter { item ->
+            val minOk = appVersion == null || item.minAppVersion.isNullOrBlank() ||
+                neiro.kit.model.compareSemver(appVersion, item.minAppVersion) >= 0
+            val maxOk = appVersion == null || item.maxAppVersion.isNullOrBlank() ||
+                neiro.kit.model.compareSemver(appVersion, item.maxAppVersion) <= 0
+            val libOk = maxExtensionLib == null || item.extensionLib == null || item.extensionLib <= maxExtensionLib
+            minOk && maxOk && libOk
+        }
+        val byPkg = compatible.groupBy { it.pkg }
             .mapValues { (_, entries) -> entries.maxBy { it.code } }
-        return extensionRegistry.values.mapNotNull { loaded ->
+        val updates = installed.mapNotNull { loaded ->
             val candidate = byPkg[loaded.packageName] ?: return@mapNotNull null
-            if (candidate.code > loaded.versionCode) {
-                neiro.kit.model.ExtensionUpdate(installed = loaded, available = candidate)
+            val currentSha = installedSha256[loaded.packageName]
+            val isRebuild = candidate.code == loaded.versionCode &&
+                !candidate.sha256.isNullOrBlank() &&
+                !currentSha.isNullOrBlank() &&
+                !candidate.sha256.equals(currentSha, ignoreCase = true)
+            if (candidate.code > loaded.versionCode || isRebuild) {
+                neiro.kit.model.ExtensionUpdate(
+                    installed = loaded,
+                    available = candidate,
+                    isRebuild = isRebuild,
+                )
             } else {
                 null
             }
         }
+        _updateCount.value = updates.size
+        return updates
     }
+
+    /**
+     * Fetches multiple repositories and checks for updates against [installed] extensions.
+     */
+    suspend fun checkForExtensionUpdates(
+        context: Context,
+        repoUrls: List<String>,
+        forceRefresh: Boolean = false,
+        installed: List<LoadedExtension> = extensionRegistry.values.toList(),
+        appVersion: String? = null,
+        maxExtensionLib: Double? = null,
+        installedSha256: Map<String, String> = emptyMap(),
+    ): List<neiro.kit.model.ExtensionUpdate> {
+        val available = getExtensionRepoService(context).fetchRepositories(repoUrls, forceRefresh = forceRefresh)
+        return checkForExtensionUpdates(
+            available = available,
+            installed = installed,
+            appVersion = appVersion,
+            maxExtensionLib = maxExtensionLib,
+            installedSha256 = installedSha256,
+        )
+    }
+
+    /** Returns the badge count for [updates]. */
+    fun getUpdateBadgeCount(updates: List<neiro.kit.model.ExtensionUpdate>): Int = updates.size
 
     /**
      * Registers a custom or in-app [Source] instance so it can be resolved by [getSource] and [NeiroReader].
@@ -564,6 +620,20 @@ object NeiroKit {
                 context = context.applicationContext,
                 client = getOkHttpClient(),
             ).also { repoService = it }
+        }
+    }
+
+    private var extensionManager: neiro.kit.repo.ExtensionManager? = null
+
+    /**
+     * Returns the [neiro.kit.repo.ExtensionManager] for locked updates, batch updates, and rollback.
+     */
+    fun getExtensionManager(context: Context): neiro.kit.repo.ExtensionManager {
+        return extensionManager ?: synchronized(this) {
+            extensionManager ?: neiro.kit.repo.ExtensionManager(
+                context = context.applicationContext,
+                repoService = getExtensionRepoService(context),
+            ).also { extensionManager = it }
         }
     }
 
