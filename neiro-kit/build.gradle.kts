@@ -28,7 +28,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "com.github.neiro"
+                groupId = "com.github.verizonkert"
                 artifactId = "neiro-kit"
                 version = releaseVersion
 
@@ -42,10 +42,10 @@ afterEvaluate {
                         val artifactId = artifactIdNode?.text()
                         val currentVersion = version ?: releaseVersion
                         if (artifactId == "source-api") {
-                            groupIdNode?.set(0, "com.github.neiro")
+                            groupIdNode?.set(0, "com.github.verizonkert")
                             versionNode?.set(0, currentVersion)
                         } else if (artifactId == "common") {
-                            groupIdNode?.set(0, "com.github.neiro")
+                            groupIdNode?.set(0, "com.github.verizonkert")
                             artifactIdNode?.set(0, "core-common")
                             versionNode?.set(0, currentVersion)
                         }
